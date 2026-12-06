@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, type ChangeEvent } from "react";
+import { useRef, useState, type ChangeEvent, type CSSProperties } from "react";
 import {
-  ArrowUpRight, Briefcase, CalendarRange, ChevronDown, ChevronLeft, ChevronRight, Code, ExternalLink, FolderOpen, Github, Globe, Image as ImageIcon, Star, UserRound, Users, X,
+  Briefcase, CalendarRange, ChevronDown, ChevronLeft, ChevronRight, Code, ExternalLink, FolderOpen, Github, Globe, Image as ImageIcon, Layers, LayoutGrid, Maximize2, Star, UserRound, Users, X,
 } from "lucide-react";
 import { useAppContext } from "@/utils/providers";
 import { supabase } from "@/lib/supabase";
@@ -14,6 +14,7 @@ import { SectionFrame, AddButton, TechTag, EmptyWell, RichText, LogoBadge, HATCH
 import { AdminForm, FormSection, Field, UploadButton, AdminActions, SaveCancel } from "@/components/ui/admin-form";
 import { Overlay } from "@/components/ui/overlay";
 import { Img } from "@/components/ui/img";
+import CardSwap, { Card, type CardSwapHandle } from "@/components/ui/card-swap-item";
 import { cn } from "@/lib/utils";
 
 type ProjectForm = Partial<Project> & { tech_stack_input?: string; features_input?: string; features_vi_input?: string };
@@ -58,6 +59,7 @@ const EMPTY_PROJECT: ProjectForm = {
 };
 
 type Filter = "all" | ProjectCategory;
+type View = "stack" | "grid";
 const FILTERS: Filter[] = ["all", "work", "personal", "academic"];
 const FILTER_LABEL: Record<Filter, { en: string; vi: string }> = {
   all: { en: "All", vi: "Tất cả" },
@@ -65,14 +67,54 @@ const FILTER_LABEL: Record<Filter, { en: string; vi: string }> = {
   personal: { en: "Personal", vi: "Cá nhân" },
   academic: { en: "Academic", vi: "Học thuật" },
 };
-/** Grid tiles shown under the top block before "Show all". */
-const REST_PREVIEW = 6;
+/** Grid tiles shown before "Show more". */
+const GRID_PREVIEW = 9;
+
+/** The card stack ships its own palette; point it at the theme tokens instead. */
+const SWAP_THEME = {
+  "--swap-tile": "linear-gradient(180deg, hsl(var(--raised-from)), hsl(var(--raised-to)))",
+  "--swap-tile-edge": "hsl(var(--raised-edge))",
+  "--swap-tile-highlight": "hsl(var(--raised-highlight))",
+  "--swap-shadow": "0 30px 60px -24px hsl(var(--raised-glow)), 0 12px 24px -14px hsl(var(--raised-press))",
+  "--swap-media-edge": "hsl(var(--raised-edge))",
+  "--swap-ink": "hsl(var(--foreground))",
+  "--swap-badge": "hsl(var(--background) / 0.6)",
+  "--swap-shade": "hsl(var(--background))",
+} as CSSProperties;
 
 /** Whether the tiles show the project's period (`show_dates` false keeps the dates for ordering only). */
 const showsDates = (p: Partial<Project>) => p.show_dates !== false && !!(p.start_date || p.end_date);
 
+/** "Title: long explanation" -> "Title" (the short label shown on cards). */
+const featureLabel = (f: string) => {
+  const i = f.indexOf(":");
+  return (i > 0 && i < 80 ? f.slice(0, i) : f).trim();
+};
+
+/** Project features in the active language (Vietnamese when filled in). */
+function getFeatures(p: Partial<Project>, language: "en" | "vi"): string[] {
+  const vi = toList(p.features_vi);
+  return language === "vi" && vi.length ? vi : toList(p.features);
+}
+
+/** Plain-text summary without the "Description:" label the CMS bullets start with. */
+const excerptOf = (p: Project, language: "en" | "vi") =>
+  toPlainText(pick(language, p.description, p.description_vi)).replace(/^(Description|Mô tả)\s*:\s*/i, "");
+
+const teamLabel = (p: Project, vi: boolean) => (p.team_size ? `${p.team_size} ${vi ? "thành viên" : p.team_size === 1 ? "member" : "members"}` : "");
+
+const hostOf = (url?: string) => (url ? url.replace(/^https?:\/\//, "").replace(/\/$/, "") : "");
+
+/*
+ * Two views over the same filtered list:
+ * - stack (default): a draggable card stack of previews beside a spotlight panel for the
+ *   front card. Drag / flick the front card, click a back card, use the arrows or the
+ *   keyboard to move through it; it autoplays until hovered.
+ * - grid: compact, equal-height tiles (preview, title, two-line summary, tags, meta).
+ */
 export function Projects({ initialProjects }: { initialProjects: Project[] }) {
   const { isAdmin, language, t } = useAppContext();
+  const vi = language === "vi";
   const [projects, setProjects] = useState(initialProjects);
   const [editing, setEditing] = useState<ProjectForm | null>(null);
   const [saving, setSaving] = useState(false);
@@ -80,19 +122,17 @@ export function Projects({ initialProjects }: { initialProjects: Project[] }) {
   const [selected, setSelected] = useState<Project | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
+  const [view, setView] = useState<View>("stack");
   const [expanded, setExpanded] = useState(false);
-  const vi = language === "vi";
 
   // Featured (starred) projects first, each group newest first.
   const visible = (isAdmin ? projects : projects.filter((p) => !p.is_hidden)).slice().sort(byStartDesc);
   const counts = Object.fromEntries(FILTERS.map((f) => [f, f === "all" ? visible.length : visible.filter((p) => (p.category ?? "personal") === f).length])) as Record<Filter, number>;
   const filtered = filter === "all" ? visible : visible.filter((p) => (p.category ?? "personal") === filter);
   const ordered = [...filtered.filter((p) => p.is_featured), ...filtered.filter((p) => !p.is_featured)];
-  const [lead, ...after] = ordered;
-  const side = after.slice(0, 2);
-  const allRest = after.slice(2);
-  const rest = expanded ? allRest : allRest.slice(0, REST_PREVIEW);
-  const hiddenCount = allRest.length - rest.length;
+  const gridItems = expanded ? ordered : ordered.slice(0, GRID_PREVIEW);
+  const hiddenCount = ordered.length - gridItems.length;
+
   const pickFilter = (f: Filter) => {
     setFilter(f);
     setExpanded(false);
@@ -154,9 +194,7 @@ export function Projects({ initialProjects }: { initialProjects: Project[] }) {
     setConfirmId(null);
   };
 
-  const tileProps = (p: Project) => ({
-    proj: p,
-    number: ordered.indexOf(p) + 1,
+  const adminProps = (p: Project) => ({
     isAdmin,
     onToggleFeatured: () => patch(p, { is_featured: !p.is_featured }),
     onToggleHide: () => patch(p, { is_hidden: !p.is_hidden }),
@@ -164,6 +202,30 @@ export function Projects({ initialProjects }: { initialProjects: Project[] }) {
     onDelete: () => setConfirmId(p.id),
     onOpen: () => setSelected(p),
   });
+
+  const viewToggle = (
+    <div role="group" aria-label={vi ? "Kiểu hiển thị" : "View"} className="well-recessed flex shrink-0 gap-1 p-1">
+      {(
+        [
+          ["stack", Layers, vi ? "Chồng thẻ" : "Stack"],
+          ["grid", LayoutGrid, vi ? "Lưới" : "Grid"],
+        ] as const
+      ).map(([v, Icon, label]) => (
+        <button
+          key={v}
+          type="button"
+          onClick={() => setView(v)}
+          aria-pressed={view === v}
+          className={cn(
+            "inline-flex h-9 items-center gap-1.5 rounded-[10px] px-3 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors",
+            view === v ? "btn-raised btn-accent" : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <Icon className="h-3.5 w-3.5" /> {label}
+        </button>
+      ))}
+    </div>
+  );
 
   return (
     <SectionFrame
@@ -174,7 +236,12 @@ export function Projects({ initialProjects }: { initialProjects: Project[] }) {
       title={t.sections.projectsTitle}
       subtitle={t.sections.experienceDesc}
       count={ordered.length}
-      action={isAdmin && <AddButton onClick={openNew}>{language === "vi" ? "Thêm" : "Add"}</AddButton>}
+      action={
+        <>
+          {viewToggle}
+          {isAdmin && <AddButton onClick={openNew}>{vi ? "Thêm" : "Add"}</AddButton>}
+        </>
+      }
       overlays={
         <>
           <ConfirmModal
@@ -208,42 +275,19 @@ export function Projects({ initialProjects }: { initialProjects: Project[] }) {
         ))}
       </div>
 
-      {!lead ? (
+      {ordered.length === 0 ? (
         <EmptyWell>No projects logged.</EmptyWell>
+      ) : view === "stack" ? (
+        // Remount per filter so the stack starts again from its first card.
+        <ProjectStack key={filter} items={ordered} adminProps={adminProps} />
       ) : (
-        /*
-         * Magic-bento grid with tight gutters:
-         *   [ 1 (large)  ][ 2 (row card) ]
-         *   [            ][ 3 (row card) ]
-         *   [ 4 ][ 5 ][ 6 ] …
-         * Phones and tablets stack the top block.
-         */
-        <div className="flex flex-col gap-3 md:gap-4">
-          <div className={cn("grid grid-cols-1 gap-3 md:gap-4", side.length > 0 && "lg:grid-cols-2")}>
-            <ProjectTile variant={side.length > 0 ? "feature" : "wide"} {...tileProps(lead)} />
-            {side.length > 0 && (
-              <div className="grid grid-cols-1 gap-3 md:gap-4 lg:auto-rows-fr">
-                {side.map((p) => (
-                  <ProjectTile key={p.id} variant="row" {...tileProps(p)} />
-                ))}
-              </div>
-            )}
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:gap-4 lg:grid-cols-3">
+            {gridItems.map((p) => (
+              <ProjectTile key={p.id} proj={p} number={ordered.indexOf(p) + 1} {...adminProps(p)} />
+            ))}
           </div>
-          {rest.length > 0 && (
-            // Pick the column count that closes the rows: 3 when it divides evenly (or nothing better fits), else 2.
-            <div
-              className={cn(
-                "grid grid-cols-1 gap-3 md:gap-4",
-                rest.length > 1 && "sm:grid-cols-2",
-                rest.length > 2 && (rest.length % 3 === 0 || rest.length % 2 !== 0) && "lg:grid-cols-3",
-              )}
-            >
-              {rest.map((p) => (
-                <ProjectTile key={p.id} variant="compact" {...tileProps(p)} />
-              ))}
-            </div>
-          )}
-          {allRest.length > REST_PREVIEW && (
+          {ordered.length > GRID_PREVIEW && (
             <button
               type="button"
               onClick={() => setExpanded((e) => !e)}
@@ -260,221 +304,230 @@ export function Projects({ initialProjects }: { initialProjects: Project[] }) {
   );
 }
 
-/**
- * Tiles with a browser-frame preview of the first screenshot (a hatched placeholder
- * when the project has none):
- * - feature : the lead project beside projects 2–3; facts, key features, tags, links
- * - wide    : the lead project when it is alone; summary on the left, features on the right on laptops
- * - row     : projects 2–3; two key features, tags and a meta line
- * - compact : projects 4+, the same in a smaller block
- */
-type TileVariant = "feature" | "wide" | "row" | "compact";
-
-/** "Title: long explanation" -> "Title" (the short label shown on cards). */
-const featureLabel = (f: string) => {
-  const i = f.indexOf(":");
-  return (i > 0 && i < 80 ? f.slice(0, i) : f).trim();
-};
-
-/** Project features in the active language (Vietnamese when filled in). */
-function getFeatures(p: Partial<Project>, language: "en" | "vi"): string[] {
-  const vi = toList(p.features_vi);
-  return language === "vi" && vi.length ? vi : toList(p.features);
-}
-
-function ProjectTile({
-  proj,
-  number,
-  variant,
-  isAdmin,
-  className,
-  onToggleFeatured,
-  onToggleHide,
-  onEdit,
-  onDelete,
-  onOpen,
-}: {
-  proj: Project;
-  number: number;
-  variant: TileVariant;
+type AdminProps = {
   isAdmin: boolean;
-  className?: string;
   onToggleFeatured: () => void;
   onToggleHide: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onOpen: () => void;
-}) {
-  const { language } = useAppContext();
-  const wide = variant === "wide";
-  const row = variant === "row";
-  const large = variant === "feature" || wide;
-  const vi = language === "vi";
+};
 
+/* ───────────────────────── stack view ───────────────────────── */
+
+function ProjectStack({ items, adminProps }: { items: Project[]; adminProps: (p: Project) => AdminProps }) {
+  const { language } = useAppContext();
+  const vi = language === "vi";
+  const swap = useRef<CardSwapHandle>(null);
+  const [front, setFront] = useState(0);
+  const [reading, setReading] = useState(false);
+  const proj = items[front] ?? items[0];
+
+  return (
+    <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:gap-10">
+      <div className="flex min-w-0 flex-col gap-4">
+        <div className="w-full">
+          <CardSwap
+            ref={swap}
+            width={500}
+            height={360}
+            cardDistance={46}
+            verticalDistance={52}
+            depth={80}
+            skewAmount={4}
+            visibleCards={Math.min(4, items.length)}
+            delay={5000}
+            // Hold still while the spotlight is being read.
+            autoplay={!reading}
+            cardRadius={20}
+            onChange={setFront}
+            onCardClick={(i) => i === front && adminProps(items[i]).onOpen()}
+            style={SWAP_THEME}
+          >
+            {items.map((p) => (
+              <StackCard key={p.id} proj={p} />
+            ))}
+          </CardSwap>
+        </div>
+        <div className="flex items-center justify-center gap-3">
+          <button type="button" onClick={() => swap.current?.prev()} className="btn-raised h-10 w-10 rounded-full" aria-label={vi ? "Dự án trước" : "Previous project"}>
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <span className="chip-raised min-w-[76px] justify-center px-3 py-1 font-mono text-xs tabular-nums text-foreground/90">
+            {String(front + 1).padStart(2, "0")} / {String(items.length).padStart(2, "0")}
+          </span>
+          <button type="button" onClick={() => swap.current?.next()} className="btn-raised h-10 w-10 rounded-full" aria-label={vi ? "Dự án tiếp" : "Next project"}>
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+        <p className="hidden text-center font-mono text-[11px] text-muted-foreground sm:block">
+          {vi ? "Kéo thẻ trên cùng để lướt · bấm để xem chi tiết · ← → để chuyển" : "Drag the top card to flick it · click it for details · ← → to move"}
+        </p>
+      </div>
+
+      {proj && (
+        <div onPointerEnter={() => setReading(true)} onPointerLeave={() => setReading(false)} onFocus={() => setReading(true)} onBlur={() => setReading(false)}>
+          <Spotlight key={proj.id} proj={proj} number={front + 1} total={items.length} {...adminProps(proj)} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One card of the stack: logo + title bar over the preview. */
+function StackCard({ proj }: { proj: Project }) {
+  const { language } = useAppContext();
+  const title = pick(language, proj.title, proj.title_vi);
+  const cover = getImages(proj)[0];
+  const cat = FILTER_LABEL[proj.category ?? "personal"][language];
+  return (
+    <Card>
+      <div className="box-border flex h-full flex-col gap-1.5 p-1.5">
+        <div className="flex h-[38px] min-w-0 flex-none items-center gap-2.5 px-1.5">
+          {proj.logo_url ? (
+            <span className="flex h-7 w-7 flex-none items-center justify-center overflow-hidden rounded-full border border-border bg-white">
+              <Img src={proj.logo_url} alt="" draggable={false} className="h-full w-full object-cover" />
+            </span>
+          ) : (
+            <span className="grid h-7 w-7 flex-none place-items-center rounded-full" style={{ background: "var(--swap-badge)" }}>
+              <FolderOpen className="h-3.5 w-3.5" />
+            </span>
+          )}
+          <span className="min-w-0 flex-1 truncate font-display text-[15px] font-bold tracking-tight">{title}</span>
+          {proj.is_featured && <Star className="h-3.5 w-3.5 flex-none fill-current text-[hsl(var(--brand-ink))]" />}
+          <span className="flex-none rounded-full px-2 py-0.5 font-mono text-[10px] text-muted-foreground" style={{ background: "var(--swap-badge)" }}>
+            {cat}
+          </span>
+        </div>
+        <div className="relative min-h-0 flex-1 overflow-hidden" style={{ borderRadius: "max(0px, calc(var(--swap-radius) - 6px))", background: "var(--swap-badge)" }}>
+          {cover ? (
+            <Img src={cover.url} alt="" draggable={false} className="pointer-events-none absolute inset-0 block h-full w-full object-cover object-top select-none" />
+          ) : (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center" style={{ backgroundImage: HATCH_PATTERN }}>
+              <span className="font-display text-2xl font-bold tracking-tight text-foreground/70">{title}</span>
+              <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+                {proj.github_url ? (language === "vi" ? "Mã nguồn trên GitHub" : "Source on GitHub") : language === "vi" ? "Bản dựng riêng cho khách" : "Private client build"}
+              </span>
+            </div>
+          )}
+          {proj.demo_url && (
+            <span className="absolute bottom-2 left-2 max-w-[70%] truncate rounded-full bg-[hsl(var(--background)/0.8)] px-2.5 py-1 font-mono text-[10px] text-foreground/90 backdrop-blur">
+              {hostOf(proj.demo_url)}
+            </span>
+          )}
+          <span aria-hidden className="pointer-events-none absolute inset-0 rounded-[inherit]" style={{ boxShadow: "inset 0 0 0 1px var(--swap-media-edge)" }} />
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+/** Details of the front card: everything the old large tile had, in one panel. */
+function Spotlight({ proj, number, total, isAdmin, onToggleFeatured, onToggleHide, onEdit, onDelete, onOpen }: { proj: Project; number: number; total: number } & AdminProps) {
+  const { language } = useAppContext();
+  const vi = language === "vi";
   const title = pick(language, proj.title, proj.title_vi);
   const role = pick(language, proj.role, proj.role_vi);
-  // The CMS bullets start with a "Description:" label; the excerpt doesn't need it.
-  const excerpt = toPlainText(pick(language, proj.description, proj.description_vi)).replace(/^(Description|Mô tả)\s*:\s*/i, "");
-  const tags = toList(proj.tech_stack);
-  const shownTags = tags.slice(0, large ? 8 : 4);
-  const moreTags = tags.length - shownTags.length;
+  const excerpt = excerptOf(proj, language);
   const features = getFeatures(proj, language).map(featureLabel).filter(Boolean);
-  const shownFeatures = features.slice(0, large ? 4 : 2);
-  const moreFeatures = features.length - shownFeatures.length;
-  const hasDates = showsDates(proj);
-  const dateRange = hasDates ? formatRange(proj.start_date, proj.end_date, language) : "";
-  const cover = getImages(proj)[0];
-  const team = proj.team_size ? `${proj.team_size} ${vi ? "thành viên" : proj.team_size === 1 ? "member" : "members"}` : "";
+  const tags = toList(proj.tech_stack);
+  const team = teamLabel(proj, vi);
+  const dates = showsDates(proj) ? formatRange(proj.start_date, proj.end_date, language) : "";
 
-  const links =
-    proj.demo_url || proj.github_url ? (
-      <div className="relative z-10 flex flex-wrap items-center gap-2.5">
+  return (
+    <article className={cn("panel-raised no-hover group/admin animate-fade-in flex min-w-0 flex-col gap-4 p-5 md:p-6", proj.is_hidden && "opacity-60")}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <LogoBadge src={proj.logo_url} alt={`${title} logo`} icon={FolderOpen} />
+          <div className="flex min-w-0 flex-col">
+            <span className="kicker truncate">
+              {proj.is_featured && <Star className="mr-1 inline h-3 w-3 -translate-y-px fill-current" />}
+              {String(number).padStart(2, "0")} / {String(total).padStart(2, "0")} · {FILTER_LABEL[proj.category ?? "personal"][language]}
+            </span>
+            <h3 className="line-clamp-2 font-display text-2xl font-bold leading-tight tracking-tight text-foreground md:text-3xl">{title}</h3>
+          </div>
+        </div>
+        {isAdmin && (
+          <AdminActions isFeatured={proj.is_featured} onToggleFeatured={onToggleFeatured} isHidden={proj.is_hidden} onToggleHide={onToggleHide} onEdit={onEdit} onDelete={onDelete} />
+        )}
+      </div>
+
+      {excerpt && <p className="line-clamp-4 text-sm leading-relaxed text-muted-foreground">{excerpt}</p>}
+
+      <div className="flex flex-wrap gap-x-5 gap-y-1.5 font-mono text-[11px] text-muted-foreground">
+        {role && (
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <UserRound className="h-3 w-3 shrink-0" /> <span className="truncate">{role}</span>
+          </span>
+        )}
+        {team && (
+          <span className="inline-flex items-center gap-1.5">
+            <Users className="h-3 w-3" /> {team}
+          </span>
+        )}
+        {dates && (
+          <span className="inline-flex items-center gap-1.5">
+            <CalendarRange className="h-3 w-3" /> {dates}
+          </span>
+        )}
+      </div>
+
+      {features.length > 0 && (
+        <ul className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
+          {features.slice(0, 4).map((f) => (
+            <li key={f} className="flex min-w-0 items-start gap-2.5 text-sm text-foreground/85">
+              <span aria-hidden className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-[2px] bg-[hsl(var(--brand-accent))]" />
+              <span className="line-clamp-2 min-w-0">{f}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {tags.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {tags.slice(0, 7).map((tag) => (
+            <TechTag key={tag}>{tag}</TechTag>
+          ))}
+          {tags.length > 7 && <TechTag>+{tags.length - 7}</TechTag>}
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2.5 pt-1">
+        <button type="button" onClick={onOpen} className="btn-raised btn-accent h-10 px-3.5 font-mono text-xs font-semibold">
+          <Maximize2 className="h-3.5 w-3.5" /> {vi ? "Chi tiết" : "Details"}
+        </button>
         {proj.demo_url && (
-          <a href={proj.demo_url} target="_blank" rel="noreferrer" className="btn-raised h-10 px-3.5 font-mono text-xs font-semibold">
+          <a href={proj.demo_url} target="_blank" rel="noreferrer" className="btn-raised h-10 px-3.5 font-mono text-xs font-semibold text-foreground">
             <Globe className="h-3.5 w-3.5" /> Live
           </a>
         )}
         {proj.github_url && (
-          <a href={proj.github_url} target="_blank" rel="noreferrer" className="btn-raised h-10 px-3.5 font-mono text-xs font-semibold">
+          <a href={proj.github_url} target="_blank" rel="noreferrer" className="btn-raised h-10 px-3.5 font-mono text-xs font-semibold text-foreground">
             <Github className="h-3.5 w-3.5" /> GitHub
           </a>
         )}
       </div>
-    ) : null;
-
-  const kickerRow = (
-    <div className="flex items-start justify-between gap-3">
-      <div className="flex min-w-0 items-center gap-3">
-        <LogoBadge src={proj.logo_url} alt={`${title} logo`} icon={FolderOpen} size={large ? "md" : "sm"} />
-        <span className="kicker line-clamp-2 min-w-0">
-          {proj.is_featured && <Star className="mr-1 inline h-3 w-3 -translate-y-px fill-current" />}
-          {[String(number).padStart(2, "0"), role].filter(Boolean).join(" · ")}
-        </span>
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        {isAdmin && (
-          <AdminActions
-            className="relative z-10"
-            isFeatured={proj.is_featured}
-            onToggleFeatured={onToggleFeatured}
-            isHidden={proj.is_hidden}
-            onToggleHide={onToggleHide}
-            onEdit={onEdit}
-            onDelete={onDelete}
-          />
-        )}
-        <span aria-hidden className="tile-raised h-9 w-9 text-muted-foreground transition-colors group-hover/admin:text-foreground">
-          <ArrowUpRight className="h-4 w-4" />
-        </span>
-      </div>
-    </div>
+    </article>
   );
+}
 
-  const heading = (
-    <div className="flex min-w-0 flex-col gap-2">
-      <h3 className={cn("min-w-0 font-display font-bold tracking-tight text-foreground", large ? "text-2xl md:text-3xl" : "text-lg md:text-xl")}>
-        {/* Stretched button: the whole tile opens the details sheet */}
-        <button
-          type="button"
-          onClick={onOpen}
-          className="text-left after:absolute after:inset-0 after:z-0 after:rounded-[inherit] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-4 focus-visible:after:outline-[hsl(var(--brand-accent))]"
-        >
-          {title}
-        </button>
-      </h3>
-      {excerpt && <p className={cn("text-sm leading-relaxed text-muted-foreground", large ? "line-clamp-3" : "line-clamp-2")}>{excerpt}</p>}
-    </div>
-  );
+/* ───────────────────────── grid view ───────────────────────── */
 
-  // Large tiles: role, team and period in a recessed fact strip.
-  const facts = [
-    role && { icon: UserRound, label: vi ? "Vai trò" : "Role", value: role },
-    team && { icon: Users, label: vi ? "Nhóm" : "Team", value: team },
-    hasDates && { icon: CalendarRange, label: vi ? "Thời gian" : "Period", value: dateRange },
-  ].filter(Boolean) as { icon: typeof Users; label: string; value: string }[];
+/** Compact tile: preview, title, two-line summary, up to three tags and a meta line. All tiles share one height per row. */
+function ProjectTile({ proj, number, isAdmin, onToggleFeatured, onToggleHide, onEdit, onDelete, onOpen }: { proj: Project; number: number } & AdminProps) {
+  const { language } = useAppContext();
+  const vi = language === "vi";
+  const title = pick(language, proj.title, proj.title_vi);
+  const excerpt = excerptOf(proj, language);
+  const tags = toList(proj.tech_stack);
+  const cover = getImages(proj)[0];
+  const team = teamLabel(proj, vi);
+  const dates = showsDates(proj) ? formatRange(proj.start_date, proj.end_date, language) : "";
 
-  const factGrid = facts.length > 0 && (
-    // Ruled grid: two columns on phones (an odd last fact spans both), one row from `sm`.
-    <dl
-      className={cn(
-        "well-recessed grid gap-px overflow-hidden bg-border/40 font-mono text-xs",
-        facts.length === 1 ? "grid-cols-1" : "grid-cols-2",
-        facts.length === 3 && "sm:grid-cols-3",
-      )}
-    >
-      {facts.map((f, i) => (
-        <div
-          key={f.label}
-          className={cn(
-            "flex min-w-0 flex-col gap-1 bg-[hsl(var(--background)/0.55)] px-4 py-3",
-            facts.length === 3 && i === 2 && "col-span-2 sm:col-span-1",
-          )}
-        >
-          <dt className="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-muted-foreground/80">
-            <f.icon className="h-3 w-3" /> {f.label}
-          </dt>
-          <dd className="truncate text-foreground/90">{f.value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-
-  // Small tiles: team and period on one line.
-  const metaLine = (team || hasDates) && (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 font-mono text-[11px] text-muted-foreground">
-      {team && (
-        <span className="inline-flex items-center gap-1.5">
-          <Users className="h-3 w-3" /> {team}
-        </span>
-      )}
-      {hasDates && (
-        <span className="inline-flex items-center gap-1.5">
-          <CalendarRange className="h-3 w-3" /> {dateRange}
-        </span>
-      )}
-    </div>
-  );
-
-  const featureList = shownFeatures.length > 0 && (
-    <div className="flex min-w-0 flex-col gap-2.5">
-      {large && <span className="kicker">{vi ? "Tính năng chính" : "Key features"}</span>}
-      <ul className="flex min-w-0 flex-col gap-2">
-        {shownFeatures.map((f) => (
-          <li key={f} className="flex min-w-0 items-start gap-2.5 text-sm text-foreground/85">
-            <span aria-hidden className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-[2px] bg-[hsl(var(--brand-accent))]" />
-            <span className={cn("min-w-0", large ? "line-clamp-2" : "truncate")}>{f}</span>
-          </li>
-        ))}
-        {moreFeatures > 0 && (
-          <li className="pl-4 font-mono text-[11px] text-muted-foreground">
-            +{moreFeatures} {vi ? "tính năng khác" : "more"}
-          </li>
-        )}
-      </ul>
-    </div>
-  );
-
-  const tagList = shownTags.length > 0 && (
-    <div className="flex flex-wrap gap-2 pb-1">
-      {shownTags.map((tag) => (
-        <TechTag key={tag}>{tag}</TechTag>
-      ))}
-      {moreTags > 0 && <TechTag>+{moreTags}</TechTag>}
-    </div>
-  );
-
-  // Browser-frame preview of the first screenshot (or the live site capture).
-  const preview = (
-    <div aria-hidden className="well-recessed relative overflow-hidden">
-      <div className="flex items-center gap-1.5 border-b border-border/50 bg-[hsl(var(--background)/0.6)] px-3 py-1.5">
-        <span className="h-2 w-2 rounded-full bg-muted-foreground/30" />
-        <span className="h-2 w-2 rounded-full bg-muted-foreground/30" />
-        <span className="h-2 w-2 rounded-full bg-muted-foreground/30" />
-        <span className="ml-2 min-w-0 truncate font-mono text-[10px] text-muted-foreground">
-          {proj.demo_url ? proj.demo_url.replace(/^https?:\/\//, "").replace(/\/$/, "") : title}
-        </span>
-      </div>
-      <div className={cn("relative overflow-hidden bg-[hsl(var(--background)/0.4)]", large ? "aspect-[16/8]" : "aspect-[16/7]")}>
+  return (
+    <article className={cn("panel-raised group/admin relative flex min-w-0 flex-col gap-3 p-3 md:p-3.5", proj.is_hidden && "opacity-50 grayscale")}>
+      {/* Preview */}
+      <div className="well-recessed relative aspect-[16/9] overflow-hidden">
         {cover ? (
           <Img
             src={cover.url}
@@ -483,62 +536,79 @@ function ProjectTile({
             className="h-full w-full object-cover object-top transition-transform duration-700 ease-out group-hover/admin:scale-[1.04] motion-reduce:transition-none"
           />
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2" style={{ backgroundImage: HATCH_PATTERN }}>
-            <span className="font-display text-2xl font-bold tracking-tight text-foreground/70">{title}</span>
-            <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-              {proj.github_url ? (vi ? "Mã nguồn trên GitHub" : "Source on GitHub") : vi ? "Bản dựng riêng cho khách" : "Private client build"}
-            </span>
+          <div className="flex h-full w-full items-center justify-center px-4 text-center" style={{ backgroundImage: HATCH_PATTERN }}>
+            <span className="font-display text-lg font-bold tracking-tight text-foreground/60">{title}</span>
           </div>
         )}
+        <span className="absolute top-2 left-2">
+          <LogoBadge src={proj.logo_url} alt="" icon={FolderOpen} size="sm" />
+        </span>
+        {isAdmin && (
+          <AdminActions
+            className="absolute top-2 right-2 z-10"
+            isFeatured={proj.is_featured}
+            onToggleFeatured={onToggleFeatured}
+            isHidden={proj.is_hidden}
+            onToggleHide={onToggleHide}
+            onEdit={onEdit}
+            onDelete={onDelete}
+          />
+        )}
       </div>
-    </div>
-  );
 
-  const tileClass = cn("panel-raised group/admin flex min-w-0 flex-col gap-4 p-4 md:p-5", proj.is_hidden && "opacity-50 grayscale", className);
+      <div className="flex min-w-0 flex-col gap-1 px-1">
+        <span className="kicker truncate">
+          {proj.is_featured && <Star className="mr-1 inline h-3 w-3 -translate-y-px fill-current" />}
+          {String(number).padStart(2, "0")} · {FILTER_LABEL[proj.category ?? "personal"][language]}
+        </span>
+        <h3 className="truncate font-display text-lg font-bold tracking-tight text-foreground">
+          {/* Stretched button: the whole tile opens the details sheet */}
+          <button
+            type="button"
+            onClick={onOpen}
+            className="text-left after:absolute after:inset-0 after:z-0 after:rounded-[inherit] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-4 focus-visible:after:outline-[hsl(var(--brand-accent))]"
+          >
+            {title}
+          </button>
+        </h3>
+        {excerpt && <p className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">{excerpt}</p>}
+      </div>
 
-  if (wide) {
-    return (
-      <article className={cn(tileClass, "md:p-6")}>
-        {kickerRow}
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:gap-8">
-          <div className="flex min-w-0 flex-col gap-4">
-            {heading}
-            {factGrid}
-            {links && <div className="mt-auto">{links}</div>}
+      <div className="mt-auto flex flex-col gap-2.5 px-1 pb-0.5">
+        {tags.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {tags.slice(0, 3).map((tag) => (
+              <TechTag key={tag} className="px-2 py-0.5 text-[11px]">
+                {tag}
+              </TechTag>
+            ))}
+            {tags.length > 3 && <TechTag className="px-2 py-0.5 text-[11px]">+{tags.length - 3}</TechTag>}
           </div>
-          <div className="flex min-w-0 flex-col gap-4">
-            {preview}
-            {featureList}
-            {tagList}
-          </div>
+        )}
+        <div className="flex items-center gap-x-4 font-mono text-[11px] text-muted-foreground">
+          {team && (
+            <span className="inline-flex items-center gap-1.5">
+              <Users className="h-3 w-3" /> {team}
+            </span>
+          )}
+          {dates && (
+            <span className="inline-flex items-center gap-1.5">
+              <CalendarRange className="h-3 w-3" /> {dates}
+            </span>
+          )}
+          <span className="relative z-10 ml-auto flex items-center gap-1">
+            {proj.demo_url && (
+              <a href={proj.demo_url} target="_blank" rel="noreferrer" aria-label={`${title}: live site`} className="btn-raised h-8 w-8 rounded-full">
+                <Globe className="h-3.5 w-3.5" />
+              </a>
+            )}
+            {proj.github_url && (
+              <a href={proj.github_url} target="_blank" rel="noreferrer" aria-label={`${title}: GitHub`} className="btn-raised h-8 w-8 rounded-full">
+                <Github className="h-3.5 w-3.5" />
+              </a>
+            )}
+          </span>
         </div>
-      </article>
-    );
-  }
-
-  if (large) {
-    return (
-      <article className={tileClass}>
-        {kickerRow}
-        {preview}
-        {heading}
-        {factGrid}
-        {featureList}
-        {tagList}
-        {links && <div className="mt-auto">{links}</div>}
-      </article>
-    );
-  }
-
-  return (
-    <article className={tileClass}>
-      {kickerRow}
-      {preview}
-      {heading}
-      {featureList}
-      <div className={cn("mt-auto flex flex-col gap-3", row && "sm:flex-row sm:flex-wrap sm:items-end sm:justify-between")}>
-        {tagList}
-        {metaLine}
       </div>
     </article>
   );
