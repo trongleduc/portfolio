@@ -57,6 +57,8 @@ CREATE TABLE IF NOT EXISTS projects (
   show_dates BOOLEAN NOT NULL DEFAULT TRUE,
   is_hidden BOOLEAN NOT NULL DEFAULT FALSE,
   is_featured BOOLEAN NOT NULL DEFAULT FALSE,
+  -- 'work' (client / employer), 'personal' or 'academic'; drives the filter chips.
+  category TEXT NOT NULL DEFAULT 'personal',
   display_order INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -134,6 +136,54 @@ CREATE TABLE IF NOT EXISTS coding_tools (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Architecture patterns: the pages of the book on the Stack desk.
+CREATE TABLE IF NOT EXISTS architecture (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL,
+  name_vi TEXT,
+  logo_url TEXT,
+  description TEXT,
+  description_vi TEXT,
+  points TEXT[] NOT NULL DEFAULT '{}',
+  points_vi TEXT[] NOT NULL DEFAULT '{}',
+  used_in TEXT[] NOT NULL DEFAULT '{}',
+  display_order INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Third-party services, shown on the /integrations page.
+CREATE TABLE IF NOT EXISTS integrations (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL,
+  logo_url TEXT,
+  -- payments | identity | social | ai | storage | messaging
+  category TEXT NOT NULL DEFAULT 'payments',
+  description TEXT,
+  description_vi TEXT,
+  used_in TEXT[] NOT NULL DEFAULT '{}',
+  website_url TEXT,
+  display_order INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS certificates (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title TEXT NOT NULL,
+  title_vi TEXT,
+  issuer TEXT,
+  issuer_vi TEXT,
+  issue_date DATE,
+  credential_id TEXT,
+  credential_url TEXT,
+  -- Uploaded certificate (PDF or image) in the portfolio-images bucket.
+  file_url TEXT,
+  description TEXT,
+  description_vi TEXT,
+  is_hidden BOOLEAN NOT NULL DEFAULT FALSE,
+  display_order INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS projects_display_order_idx ON projects (display_order);
 
 -- Row Level Security: public read, admin-only write.
@@ -146,6 +196,9 @@ ALTER TABLE frontend ENABLE ROW LEVEL SECURITY;
 ALTER TABLE backend ENABLE ROW LEVEL SECURITY;
 ALTER TABLE workflow_ai ENABLE ROW LEVEL SECURITY;
 ALTER TABLE coding_tools ENABLE ROW LEVEL SECURITY;
+ALTER TABLE architecture ENABLE ROW LEVEL SECURITY;
+ALTER TABLE integrations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE certificates ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "Public read" ON profiles FOR SELECT TO anon, authenticated USING (true);
 CREATE POLICY "Admin write" ON profiles FOR ALL TO authenticated USING (true) WITH CHECK (true);
@@ -165,13 +218,19 @@ CREATE POLICY "Public read" ON workflow_ai FOR SELECT TO anon, authenticated USI
 CREATE POLICY "Admin write" ON workflow_ai FOR ALL TO authenticated USING (true) WITH CHECK (true);
 CREATE POLICY "Public read" ON coding_tools FOR SELECT TO anon, authenticated USING (true);
 CREATE POLICY "Admin write" ON coding_tools FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Public read" ON architecture FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY "Admin write" ON architecture FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Public read" ON integrations FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY "Admin write" ON integrations FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Public read" ON certificates FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY "Admin write" ON certificates FOR ALL TO authenticated USING (true) WITH CHECK (true);
 
 -- Explicit table privileges (newer Supabase projects may not grant these by default).
 -- RLS above still decides which rows each role can touch.
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
-GRANT SELECT ON profiles, projects, work_history, education, languages, frontend, backend, workflow_ai, coding_tools TO anon;
-GRANT SELECT, INSERT, UPDATE, DELETE ON profiles, projects, work_history, education, languages, frontend, backend, workflow_ai, coding_tools TO authenticated;
-GRANT ALL ON profiles, projects, work_history, education, languages, frontend, backend, workflow_ai, coding_tools TO service_role;
+GRANT SELECT ON profiles, projects, work_history, education, languages, frontend, backend, workflow_ai, coding_tools, architecture, integrations, certificates TO anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON profiles, projects, work_history, education, languages, frontend, backend, workflow_ai, coding_tools, architecture, integrations, certificates TO authenticated;
+GRANT ALL ON profiles, projects, work_history, education, languages, frontend, backend, workflow_ai, coding_tools, architecture, integrations, certificates TO service_role;
 
 -- Ask the Supabase Data API (PostgREST) to pick up the new tables immediately.
 NOTIFY pgrst, 'reload schema';

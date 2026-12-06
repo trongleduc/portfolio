@@ -70,7 +70,7 @@ export function Contact({ initialProfile }: { initialProfile?: Profile | null })
         {/* Call to action */}
         <div className="panel-raised panel-accent flex flex-col justify-between gap-8 p-6 md:p-9 lg:col-span-7">
           <div className="flex flex-col gap-3">
-            <span className="kicker">05 — {t.nav.contact}</span>
+            <span className="kicker">06 — {t.nav.contact}</span>
             <h2
               onClick={handleTitleClick}
               className="select-none font-display text-3xl font-extrabold leading-[1.1] tracking-tight text-balance md:text-5xl"

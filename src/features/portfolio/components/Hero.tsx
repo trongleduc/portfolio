@@ -318,11 +318,12 @@ function LocationCard({ label, location, t, className }: { label: string; locati
     <div className={cn("panel-raised flex min-h-[132px] min-w-0 flex-col justify-between gap-4 p-4 md:min-h-[150px] md:p-5", className)}>
       <span className="kicker">{label}</span>
       <div className="flex items-end justify-between gap-3 sm:flex-col sm:items-start sm:gap-1">
-        <span className="flex items-center gap-1.5 font-display text-base font-bold text-foreground md:text-xl">
-          <MapPin className="h-4 w-4 shrink-0 text-[hsl(var(--brand-ink))]" />
-          <span className="truncate">{location}</span>
+        {/* Long places ("Ho Chi Minh City, Vietnam") wrap onto a second line instead of overflowing the card */}
+        <span className="flex min-w-0 items-start gap-1.5 font-display text-base leading-snug font-bold text-foreground md:text-xl">
+          <MapPin className="mt-[0.2em] h-4 w-4 shrink-0 text-[hsl(var(--brand-ink))]" />
+          <span className="min-w-0 [overflow-wrap:anywhere] text-balance">{location}</span>
         </span>
-        <span className="font-mono text-xs text-muted-foreground" suppressHydrationWarning>
+        <span className="shrink-0 font-mono text-xs text-muted-foreground" suppressHydrationWarning>
           <span className="text-foreground/90">{time}</span>
           {diff && <span className="opacity-70"> · {diff}</span>}
         </span>

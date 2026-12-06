@@ -2,12 +2,12 @@
 
 import { useState, type ChangeEvent } from "react";
 import {
-  ArrowUpRight, Briefcase, CalendarRange, ChevronLeft, ChevronRight, Code, ExternalLink, FolderOpen, Github, Image as ImageIcon, Star, UserRound, Users, X,
+  ArrowUpRight, Briefcase, CalendarRange, ChevronDown, ChevronLeft, ChevronRight, Code, ExternalLink, FolderOpen, Github, Globe, Image as ImageIcon, Star, UserRound, Users, X,
 } from "lucide-react";
 import { useAppContext } from "@/utils/providers";
 import { supabase } from "@/lib/supabase";
 import { byStartDesc, formatRange, pick, toList, toPlainText, uploadToStorage } from "@/lib/format";
-import type { Project, ProjectImage } from "@/types/portfolio";
+import type { Project, ProjectCategory, ProjectImage } from "@/types/portfolio";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { RichTextEditor } from "@/components/ui/rich-text-editor";
 import { SectionFrame, AddButton, TechTag, EmptyWell, RichText, LogoBadge, HATCH_PATTERN } from "@/components/ui/blueprint";
@@ -54,7 +54,22 @@ const EMPTY_PROJECT: ProjectForm = {
   start_date: "", end_date: "",
   is_hidden: false,
   is_featured: false,
+  category: "personal",
 };
+
+type Filter = "all" | ProjectCategory;
+const FILTERS: Filter[] = ["all", "work", "personal", "academic"];
+const FILTER_LABEL: Record<Filter, { en: string; vi: string }> = {
+  all: { en: "All", vi: "Tất cả" },
+  work: { en: "Client & work", vi: "Khách hàng & công việc" },
+  personal: { en: "Personal", vi: "Cá nhân" },
+  academic: { en: "Academic", vi: "Học thuật" },
+};
+/** Grid tiles shown under the top block before "Show all". */
+const REST_PREVIEW = 6;
+
+/** Whether the tiles show the project's period (`show_dates` false keeps the dates for ordering only). */
+const showsDates = (p: Partial<Project>) => p.show_dates !== false && !!(p.start_date || p.end_date);
 
 export function Projects({ initialProjects }: { initialProjects: Project[] }) {
   const { isAdmin, language, t } = useAppContext();
@@ -64,13 +79,24 @@ export function Projects({ initialProjects }: { initialProjects: Project[] }) {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Project | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [expanded, setExpanded] = useState(false);
+  const vi = language === "vi";
 
   // Featured (starred) projects first, each group newest first.
   const visible = (isAdmin ? projects : projects.filter((p) => !p.is_hidden)).slice().sort(byStartDesc);
-  const ordered = [...visible.filter((p) => p.is_featured), ...visible.filter((p) => !p.is_featured)];
+  const counts = Object.fromEntries(FILTERS.map((f) => [f, f === "all" ? visible.length : visible.filter((p) => (p.category ?? "personal") === f).length])) as Record<Filter, number>;
+  const filtered = filter === "all" ? visible : visible.filter((p) => (p.category ?? "personal") === filter);
+  const ordered = [...filtered.filter((p) => p.is_featured), ...filtered.filter((p) => !p.is_featured)];
   const [lead, ...after] = ordered;
   const side = after.slice(0, 2);
-  const rest = after.slice(2);
+  const allRest = after.slice(2);
+  const rest = expanded ? allRest : allRest.slice(0, REST_PREVIEW);
+  const hiddenCount = allRest.length - rest.length;
+  const pickFilter = (f: Filter) => {
+    setFilter(f);
+    setExpanded(false);
+  };
 
   const openEdit = (p: Project) => {
     setError(null);
@@ -166,6 +192,22 @@ export function Projects({ initialProjects }: { initialProjects: Project[] }) {
         </>
       }
     >
+      {/* Category filter: a segmented row of raised chips with counts */}
+      <div role="group" aria-label={vi ? "Lọc dự án" : "Filter projects"} className="mb-4 flex gap-2 overflow-x-auto pb-1 md:mb-5 [scrollbar-width:none]">
+        {FILTERS.filter((f) => f === "all" || counts[f] > 0).map((f) => (
+          <button
+            key={f}
+            type="button"
+            onClick={() => pickFilter(f)}
+            aria-pressed={filter === f}
+            className={cn("btn-raised h-10 shrink-0 gap-2 px-3.5 text-xs font-semibold sm:text-sm", filter === f ? "btn-accent" : "text-foreground/90")}
+          >
+            {FILTER_LABEL[f][vi ? "vi" : "en"]}
+            <span className="font-mono text-[10px] tabular-nums opacity-70">{String(counts[f]).padStart(2, "0")}</span>
+          </button>
+        ))}
+      </div>
+
       {!lead ? (
         <EmptyWell>No projects logged.</EmptyWell>
       ) : (
@@ -201,6 +243,17 @@ export function Projects({ initialProjects }: { initialProjects: Project[] }) {
               ))}
             </div>
           )}
+          {allRest.length > REST_PREVIEW && (
+            <button
+              type="button"
+              onClick={() => setExpanded((e) => !e)}
+              aria-expanded={expanded}
+              className="btn-raised mx-auto h-11 gap-2 px-5 font-mono text-xs font-semibold uppercase tracking-wider text-foreground"
+            >
+              <ChevronDown className={cn("h-4 w-4 transition-transform", expanded && "rotate-180")} />
+              {expanded ? (vi ? "Thu gọn" : "Show less") : vi ? `Xem thêm ${hiddenCount} dự án` : `Show ${hiddenCount} more`}
+            </button>
+          )}
         </div>
       )}
     </SectionFrame>
@@ -208,7 +261,8 @@ export function Projects({ initialProjects }: { initialProjects: Project[] }) {
 }
 
 /**
- * Info-only tiles (no cover images):
+ * Tiles with a browser-frame preview of the first screenshot (a hatched placeholder
+ * when the project has none):
  * - feature : the lead project beside projects 2–3; facts, key features, tags, links
  * - wide    : the lead project when it is alone; summary on the left, features on the right on laptops
  * - row     : projects 2–3; two key features, tags and a meta line
@@ -259,15 +313,17 @@ function ProjectTile({
 
   const title = pick(language, proj.title, proj.title_vi);
   const role = pick(language, proj.role, proj.role_vi);
-  const excerpt = toPlainText(pick(language, proj.description, proj.description_vi));
+  // The CMS bullets start with a "Description:" label; the excerpt doesn't need it.
+  const excerpt = toPlainText(pick(language, proj.description, proj.description_vi)).replace(/^(Description|Mô tả)\s*:\s*/i, "");
   const tags = toList(proj.tech_stack);
   const shownTags = tags.slice(0, large ? 8 : 4);
   const moreTags = tags.length - shownTags.length;
   const features = getFeatures(proj, language).map(featureLabel).filter(Boolean);
   const shownFeatures = features.slice(0, large ? 4 : 2);
   const moreFeatures = features.length - shownFeatures.length;
-  const hasDates = !!(proj.start_date || proj.end_date);
+  const hasDates = showsDates(proj);
   const dateRange = hasDates ? formatRange(proj.start_date, proj.end_date, language) : "";
+  const cover = getImages(proj)[0];
   const team = proj.team_size ? `${proj.team_size} ${vi ? "thành viên" : proj.team_size === 1 ? "member" : "members"}` : "";
 
   const links =
@@ -275,7 +331,7 @@ function ProjectTile({
       <div className="relative z-10 flex flex-wrap items-center gap-2.5">
         {proj.demo_url && (
           <a href={proj.demo_url} target="_blank" rel="noreferrer" className="btn-raised h-10 px-3.5 font-mono text-xs font-semibold">
-            <ExternalLink className="h-3.5 w-3.5" /> Live
+            <Globe className="h-3.5 w-3.5" /> Live
           </a>
         )}
         {proj.github_url && (
@@ -407,6 +463,37 @@ function ProjectTile({
     </div>
   );
 
+  // Browser-frame preview of the first screenshot (or the live site capture).
+  const preview = (
+    <div aria-hidden className="well-recessed relative overflow-hidden">
+      <div className="flex items-center gap-1.5 border-b border-border/50 bg-[hsl(var(--background)/0.6)] px-3 py-1.5">
+        <span className="h-2 w-2 rounded-full bg-muted-foreground/30" />
+        <span className="h-2 w-2 rounded-full bg-muted-foreground/30" />
+        <span className="h-2 w-2 rounded-full bg-muted-foreground/30" />
+        <span className="ml-2 min-w-0 truncate font-mono text-[10px] text-muted-foreground">
+          {proj.demo_url ? proj.demo_url.replace(/^https?:\/\//, "").replace(/\/$/, "") : title}
+        </span>
+      </div>
+      <div className={cn("relative overflow-hidden bg-[hsl(var(--background)/0.4)]", large ? "aspect-[16/8]" : "aspect-[16/7]")}>
+        {cover ? (
+          <Img
+            src={cover.url}
+            alt=""
+            loading="lazy"
+            className="h-full w-full object-cover object-top transition-transform duration-700 ease-out group-hover/admin:scale-[1.04] motion-reduce:transition-none"
+          />
+        ) : (
+          <div className="flex h-full w-full flex-col items-center justify-center gap-2" style={{ backgroundImage: HATCH_PATTERN }}>
+            <span className="font-display text-2xl font-bold tracking-tight text-foreground/70">{title}</span>
+            <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+              {proj.github_url ? (vi ? "Mã nguồn trên GitHub" : "Source on GitHub") : vi ? "Bản dựng riêng cho khách" : "Private client build"}
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
   const tileClass = cn("panel-raised group/admin flex min-w-0 flex-col gap-4 p-4 md:p-5", proj.is_hidden && "opacity-50 grayscale", className);
 
   if (wide) {
@@ -420,6 +507,7 @@ function ProjectTile({
             {links && <div className="mt-auto">{links}</div>}
           </div>
           <div className="flex min-w-0 flex-col gap-4">
+            {preview}
             {featureList}
             {tagList}
           </div>
@@ -432,6 +520,7 @@ function ProjectTile({
     return (
       <article className={tileClass}>
         {kickerRow}
+        {preview}
         {heading}
         {factGrid}
         {featureList}
@@ -444,6 +533,7 @@ function ProjectTile({
   return (
     <article className={tileClass}>
       {kickerRow}
+      {preview}
       {heading}
       {featureList}
       <div className={cn("mt-auto flex flex-col gap-3", row && "sm:flex-row sm:flex-wrap sm:items-end sm:justify-between")}>
@@ -481,7 +571,7 @@ function ProjectDetail({ proj, onClose }: { proj: Project; onClose: () => void }
 
   const facts = [
     role && { icon: UserRound, label: vi ? "Vai trò" : "Role", value: role },
-    (proj.start_date || proj.end_date) && { icon: CalendarRange, label: vi ? "Thời gian" : "Period", value: formatRange(proj.start_date, proj.end_date, language) },
+    showsDates(proj) && { icon: CalendarRange, label: vi ? "Thời gian" : "Period", value: formatRange(proj.start_date, proj.end_date, language) },
     proj.team_size && { icon: Users, label: vi ? "Nhóm" : "Team", value: `${proj.team_size} ${vi ? "thành viên" : proj.team_size === 1 ? "member" : "members"}` },
   ].filter(Boolean) as { icon: typeof Users; label: string; value: string }[];
 
@@ -770,6 +860,27 @@ function ProjectFormSheet({
           />
           <Star className="h-4 w-4 text-amber-400" />
           <span className="text-sm text-foreground">Featured project (shown large at the top)</span>
+        </label>
+        <Field label="Category">
+          <select
+            value={form.category ?? "personal"}
+            onChange={(e) => setForm({ ...form, category: e.target.value as ProjectCategory })}
+            className="field-raised"
+          >
+            <option value="work">Client &amp; work</option>
+            <option value="personal">Personal</option>
+            <option value="academic">Academic</option>
+          </select>
+        </Field>
+        <label className="flex min-h-11 cursor-pointer items-center gap-3 self-end rounded-xl border border-border/60 bg-background/40 px-3.5 py-2.5">
+          <input
+            type="checkbox"
+            checked={form.show_dates !== false}
+            onChange={(e) => setForm({ ...form, show_dates: e.target.checked })}
+            className="h-4 w-4 accent-[hsl(var(--brand-accent))]"
+          />
+          <CalendarRange className="h-4 w-4 text-muted-foreground" />
+          <span className="text-sm text-foreground">Show dates on the card</span>
         </label>
         <Field label="Team size">
           <input

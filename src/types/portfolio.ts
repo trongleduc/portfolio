@@ -32,6 +32,9 @@ export interface ProjectImage {
   scale?: number;
 }
 
+/** Where a project came from; drives the filter chips in the Projects section. */
+export type ProjectCategory = "work" | "personal" | "academic";
+
 export interface Project {
   id: string;
   title: string;
@@ -53,6 +56,7 @@ export interface Project {
   show_dates?: boolean;
   is_hidden?: boolean;
   is_featured?: boolean;
+  category?: ProjectCategory;
   display_order?: number;
 }
 
@@ -98,10 +102,55 @@ export interface SkillItem {
   logo_url: string;
 }
 
+/** One architecture pattern: a spread in the book on the Stack desk. */
+export interface ArchitectureItem extends SkillItem {
+  name_vi?: string;
+  description?: string;
+  description_vi?: string;
+  points?: string[];
+  points_vi?: string[];
+  /** Project titles the pattern was applied in. */
+  used_in?: string[];
+  display_order?: number;
+}
+
+export type IntegrationCategory = "payments" | "identity" | "social" | "ai" | "storage" | "messaging";
+
+/** A third-party service wired into a project (the /integrations page). */
+export interface IntegrationItem {
+  id: string;
+  name: string;
+  logo_url?: string;
+  category: IntegrationCategory;
+  description?: string;
+  description_vi?: string;
+  used_in?: string[];
+  website_url?: string;
+  display_order?: number;
+}
+
+export interface Certificate {
+  id: string;
+  title: string;
+  title_vi?: string;
+  issuer?: string;
+  issuer_vi?: string;
+  issue_date?: string;
+  credential_id?: string;
+  credential_url?: string;
+  /** Uploaded PDF or image. */
+  file_url?: string;
+  description?: string;
+  description_vi?: string;
+  is_hidden?: boolean;
+  display_order?: number;
+}
+
 export interface TechStackData {
   languages: SkillItem[];
   frontend: SkillItem[];
   backend: SkillItem[];
   workflowAi: SkillItem[];
   codingTools: SkillItem[];
+  architecture: ArchitectureItem[];
 }

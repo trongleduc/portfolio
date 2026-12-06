@@ -2,20 +2,24 @@
 
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { useTheme } from "next-themes";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { ArrowUp, Languages, Menu, Moon, Palette, Sun, X } from "lucide-react";
 import { useAppContext } from "@/utils/providers";
 import { cn } from "@/lib/utils";
 
-const SECTION_IDS = ["hero", "journey", "projects", "stack", "contact"] as const;
+const SECTION_IDS = ["hero", "journey", "projects", "stack", "certificates", "contact"] as const;
 
 export function Navbar() {
   const { resolvedTheme, setTheme } = useTheme();
   const { language, setLanguage, t, colorTheme, setColorTheme } = useAppContext();
   const [isOpen, setIsOpen] = useState(false);
+  // Other routes (/integrations) link back to the sections of the home page.
+  const isHome = usePathname() === "/";
   const [isScrolled, setIsScrolled] = useState(false);
   // Flat, full-width bar at the very top; it detaches into a rounded floating block on scroll.
   const [isDocked, setIsDocked] = useState(true);
-  const [activeSection, setActiveSection] = useState<string>("hero");
+  const [activeSection, setActiveSection] = useState<string>(isHome ? "hero" : "stack");
   const linksRef = useRef<HTMLDivElement>(null);
   const indicatorRef = useRef<HTMLSpanElement>(null);
   const placedRef = useRef(false);
@@ -25,6 +29,7 @@ export function Navbar() {
     { id: "journey", label: t.nav.journey },
     { id: "projects", label: t.nav.projects },
     { id: "stack", label: t.nav.stack },
+    { id: "certificates", label: t.nav.certificates },
     { id: "contact", label: t.nav.contact },
   ];
 
@@ -85,8 +90,9 @@ export function Navbar() {
   }, [isOpen]);
 
   const go = (e: MouseEvent<HTMLAnchorElement>, id: string) => {
-    e.preventDefault();
     setIsOpen(false);
+    if (!isHome) return; // the href ("/#id") navigates back to the home page
+    e.preventDefault();
     // The active tab is not set here: the pill follows the scroll through each section.
     if (id === "hero") return window.scrollTo({ top: 0, behavior: "smooth" });
     const el = document.getElementById(id);
@@ -126,12 +132,12 @@ export function Navbar() {
           />
 
           {/* Brand */}
-          <a href="#hero" onClick={(e) => go(e, "hero")} className="group flex min-w-0 flex-col rounded-xl px-1.5 py-1 leading-none">
+          <Link href="/#hero" onClick={(e) => go(e, "hero")} className="group flex min-w-0 flex-col rounded-xl px-1.5 py-1 leading-none">
             <span className="truncate font-display text-base font-extrabold tracking-wide text-foreground">
               TRONG<span className="text-[hsl(var(--brand-ink))]">LE</span>
             </span>
             <span className="mt-1 truncate font-mono text-[9px] uppercase tracking-[0.2em] text-muted-foreground">Strive for the best</span>
-          </a>
+          </Link>
 
           {/* Laptop links */}
           <div ref={linksRef} className="relative hidden items-center gap-1 text-xs font-medium text-muted-foreground lg:flex">
@@ -146,7 +152,7 @@ export function Navbar() {
                 <a
                   key={item.id}
                   data-nav={item.id}
-                  href={`#${item.id}`}
+                  href={`/#${item.id}`}
                   onClick={(e) => go(e, item.id)}
                   aria-current={active ? "page" : undefined}
                   className={cn(
@@ -197,7 +203,7 @@ export function Navbar() {
                 return (
                   <a
                     key={item.id}
-                    href={`#${item.id}`}
+                    href={`/#${item.id}`}
                     onClick={(e) => go(e, item.id)}
                     aria-current={active ? "page" : undefined}
                     className={cn("btn-raised h-12 justify-between px-4 text-sm font-medium", active && "text-foreground")}

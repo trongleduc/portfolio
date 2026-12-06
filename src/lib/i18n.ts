@@ -41,6 +41,8 @@ export const translations = {
       education: "Education",
       projects: "Projects",
       stack: "Stack",
+      certificates: "Certificates",
+      integrations: "Integrations",
       contact: "Contact"
     },
     sections: {
@@ -58,6 +60,10 @@ export const translations = {
       educationDesc: "Where I learned the fundamentals",
       contactDesc: "Open to full-time roles, freelance work and collaborations. Drop me a line.",
       contactCta: "Let's build something together",
+      certificatesTitle: "Certificates",
+      certificatesDesc: "Courses and standards I have completed. Open a card to read the certificate.",
+      integrationsTitle: "Integrations",
+      integrationsDesc: "Third-party services I have wired into shipped projects: payments, identity, AI, storage and messaging.",
     },
     timeline: {
       work: "Work",
@@ -159,6 +165,8 @@ export const translations = {
       education: "Học vấn",
       projects: "Dự án",
       stack: "Stack",
+      certificates: "Chứng chỉ",
+      integrations: "Tích hợp",
       contact: "Liên hệ"
     },
     sections: {
@@ -176,6 +184,10 @@ export const translations = {
       educationDesc: "Nơi tôi xây dựng nền tảng kiến thức",
       contactDesc: "Sẵn sàng cho công việc toàn thời gian, dự án freelance và hợp tác. Hãy nhắn cho mình.",
       contactCta: "Cùng nhau xây dựng điều gì đó",
+      certificatesTitle: "Chứng chỉ",
+      certificatesDesc: "Các khóa học và chuẩn mình đã hoàn thành. Mở một thẻ để xem chứng chỉ.",
+      integrationsTitle: "Tích hợp",
+      integrationsDesc: "Các dịch vụ bên thứ ba mình đã tích hợp vào sản phẩm thực tế: thanh toán, định danh, AI, lưu trữ và nhắn tin.",
     },
     timeline: {
       work: "Làm việc",
